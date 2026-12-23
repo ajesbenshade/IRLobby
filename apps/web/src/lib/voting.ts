@@ -97,8 +97,11 @@ export async function castVote(
   optionId: number | string,
 ): Promise<Vote | null> {
   try {
-    return normalizeVote(await request('POST', votePaths.vote(id), castPayload(optionId)));
+    const vote = normalizeVote(await request('POST', votePaths.vote(id), castPayload(optionId)));
+    if (!vote) throw new VoteClientError(VOTING_COPY.submitFailed);
+    return vote;
   } catch (error) {
+    if (error instanceof VoteClientError) throw error;
     return raise(error, VOTING_COPY.submitFailed);
   }
 }

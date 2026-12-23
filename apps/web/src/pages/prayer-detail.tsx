@@ -79,8 +79,20 @@ export default function PrayerDetailPage() {
           </button>
         </div>
       ) : null}
+      {prayerQuery.isLoading ? (
+        <p className="mt-8 text-center text-sm text-[#6e6a68]">Loading this prayer…</p>
+      ) : null}
       {prayerQuery.isError ? (
-        <p className="text-sm text-red-800">{PRAYER_COPY.loadFailed}</p>
+        <div className="mt-8 text-center">
+          <p className="text-sm text-red-800">{PRAYER_COPY.loadFailed}</p>
+          <button
+            type="button"
+            className="mt-3 font-semibold text-[#a2033f]"
+            onClick={() => void prayerQuery.refetch()}
+          >
+            Try again
+          </button>
+        </div>
       ) : null}
       {prayer ? (
         <>

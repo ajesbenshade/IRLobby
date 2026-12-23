@@ -18,7 +18,7 @@ import {
   type VoteCreatePayload,
 } from '@shared/voting';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 export default function VotingCreatePage() {
@@ -35,6 +35,7 @@ export default function VotingCreatePage() {
   const [closesLocal, setClosesLocal] = useState('');
   const [resultsMode, setResultsMode] = useState<ResultsMode>('after_close');
   const [error, setError] = useState<string | null>(null);
+  const postingRef = useRef(false);
   const [rubricSeen] = useState(
     () => typeof window !== 'undefined' && window.localStorage.getItem(RUBRIC_SEEN_KEY) === '1',
   );
@@ -79,13 +80,18 @@ export default function VotingCreatePage() {
     onError: (postError) => {
       setError(postError instanceof VoteClientError ? postError.message : VOTING_COPY.postFailed);
     },
+    onSettled: () => {
+      postingRef.current = false;
+    },
   });
 
   const submit = () => {
+    if (postingRef.current || post.isPending) return;
     if (!draft.ok) {
       setError(draft.message);
       return;
     }
+    postingRef.current = true;
     setError(null);
     post.mutate(draft.payload);
   };

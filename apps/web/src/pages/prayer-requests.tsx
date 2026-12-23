@@ -61,8 +61,20 @@ export default function PrayerRequestsPage() {
           );
         })}
       </div>
-      {list.isError ? <p className="mt-4 text-sm text-red-800">{PRAYER_COPY.loadFailed}</p> : null}
-      {!list.isLoading && items.length === 0 ? (
+      {list.isLoading ? <p className="mt-6 text-sm text-[#6e6a68]">Loading prayers…</p> : null}
+      {list.isError ? (
+        <div className="mt-4">
+          <p className="text-sm text-red-800">{PRAYER_COPY.loadFailed}</p>
+          <button
+            type="button"
+            className="mt-2 font-semibold text-[#a2033f]"
+            onClick={() => void list.refetch()}
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
+      {!list.isLoading && !list.isError && items.length === 0 ? (
         <div className="mt-16 px-4 text-center">
           <p className="font-display text-2xl text-[#222]">{emptyTitle}</p>
           <p className="mt-2 text-base text-[#6e6a68]">{emptyBody}</p>

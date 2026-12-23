@@ -1,0 +1,1 @@
+import{j as r}from"./ui-Bebs5aDJ.js";import{a as s}from"./vendor-BkOd8O4q.js";function a({src:a,alt:t,className:o,fallback:e}){const[c,m]=s.useState(!1);return!a||c?r.jsx(r.Fragment,{children:e}):r.jsx("img",{src:a,alt:t,className:o,onError:()=>m(!0)})}export{a as S};

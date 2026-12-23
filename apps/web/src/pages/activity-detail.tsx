@@ -1,4 +1,9 @@
-import { AddToCalendarDialog } from '@/components/foyer/FoyerSheets';
+import {
+  AddToCalendarDialog,
+  WhosComingDialog,
+  type WhosComingSheetData,
+} from '@/components/foyer/FoyerSheets';
+import { SafeImage } from '@/components/SafeImage';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -6,14 +11,14 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
 import { gatheringCalendarUrls, openCalendarUrl } from '@/lib/calendar';
-import { calendarEventSummary } from '@shared/calendarLinks';
-import { compressImageFile } from '@/lib/foyer';
+import { audienceChipLabel, compressImageFile, type GatheringLike } from '@/lib/foyer';
 import { apiRequest } from '@/lib/queryClient';
-import { API_ROUTE_BUILDERS, API_ROUTES } from '@shared/schema';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { calendarEventSummary } from '@shared/calendarLinks';
+import { API_ROUTES } from '@shared/schema';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, isValid } from 'date-fns';
 import { ArrowLeft, Clock, MapPin, Star, Users } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
 interface ActivityHost {
@@ -60,6 +65,9 @@ export default function ActivityDetailPage() {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [showCalendar, setShowCalendar] = useState(false);
+  const [whosComing, setWhosComing] = useState<WhosComingSheetData | null>(null);
+  const [rsvpPending, setRsvpPending] = useState(false);
+  const rsvpRef = useRef(false);
 
   const route = `${API_ROUTES.ACTIVITIES}${activityId}/`;
 
@@ -72,25 +80,50 @@ export default function ActivityDetailPage() {
     },
   });
 
-  const join = useMutation({
-    mutationFn: async () => {
-      if (!activityId) return;
-      await apiRequest('POST', API_ROUTE_BUILDERS.activityJoin(activityId), {});
-    },
-    onSuccess: () => {
-      toast({ title: 'Joined!', description: "You're in. Check Gatherings to chat." });
-      qc.invalidateQueries({ queryKey: [route] });
-      qc.invalidateQueries({ queryKey: [API_ROUTES.MATCHES] });
-    },
-    onError: (e: unknown) => {
-      const msg = e instanceof Error ? e.message : 'Could not join activity.';
-      toast({ title: 'Unable to join', description: msg, variant: 'destructive' });
-    },
-  });
+  const confirmRsvp = async (payload: { include_self: boolean; dependent_ids: number[] }) => {
+    if (!activityId || rsvpRef.current) return;
+    rsvpRef.current = true;
+    setRsvpPending(true);
+    try {
+      await apiRequest('POST', `/api/activities/${activityId}/rsvp/`, payload);
+      setWhosComing(null);
+      toast({ title: "You're going", description: 'Check Gatherings to chat.' });
+      await qc.invalidateQueries({ queryKey: [route] });
+      await qc.invalidateQueries({ queryKey: [API_ROUTES.MATCHES] });
+    } catch (error) {
+      toast({
+        title: 'Unable to RSVP',
+        description:
+          error instanceof Error ? error.message.replace(/^\d+:\s*/, '') : 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      rsvpRef.current = false;
+      setRsvpPending(false);
+    }
+  };
+
+  const startRsvp = async () => {
+    if (!activityId || rsvpRef.current) return;
+    try {
+      const response = await apiRequest('GET', `/api/activities/${activityId}/whos-coming/`);
+      const sheet = (await response.json()) as WhosComingSheetData;
+      if (!sheet.dependents || sheet.dependents.length === 0) {
+        await confirmRsvp({
+          include_self: sheet.me?.eligible !== false,
+          dependent_ids: [],
+        });
+        return;
+      }
+      setWhosComing(sheet);
+    } catch {
+      await confirmRsvp({ include_self: true, dependent_ids: [] });
+    }
+  };
 
   if (isLoading) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-4 px-4 py-4">
         <Skeleton className="h-6 w-32" />
         <Skeleton className="h-48 w-full rounded-xl" />
         <Skeleton className="h-8 w-2/3" />
@@ -102,7 +135,7 @@ export default function ActivityDetailPage() {
 
   if (isError || !data) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-4 px-4 py-4">
         <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back
@@ -136,7 +169,7 @@ export default function ActivityDetailPage() {
   const eventsHosted = pick(host?.eventsHosted, host?.events_hosted) ?? 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 px-4 py-4 pb-[calc(var(--bottom-nav-offset)+5rem)]">
       <Button variant="ghost" size="sm" asChild>
         <Link to="/app/discovery">
           <ArrowLeft className="mr-2 h-4 w-4" />
@@ -146,18 +179,21 @@ export default function ActivityDetailPage() {
 
       <div className="overflow-hidden rounded-xl">
         <div className="relative h-64 w-full bg-gradient-to-br from-primary/20 to-primary-deep/20">
-          {a.images && a.images.length > 0 ? (
-            <img src={a.images[0]} alt={safeTitle} className="h-full w-full object-cover" />
-          ) : (
-            <div className="flex h-full items-center justify-center text-4xl font-bold text-[#6e6a68]">
-              {safeTitle.charAt(0)}
-            </div>
-          )}
+          <SafeImage
+            src={a.images?.[0]}
+            alt={safeTitle}
+            className="h-full w-full object-cover"
+            fallback={
+              <div className="flex h-full items-center justify-center text-4xl font-bold text-[#6e6a68]">
+                {safeTitle.charAt(0)}
+              </div>
+            }
+          />
         </div>
       </div>
 
       <div className="flex items-start justify-between gap-3">
-        <h1 className="text-2xl font-semibold tracking-tight">{safeTitle}</h1>
+        <h1 className="break-words text-2xl font-semibold tracking-tight">{safeTitle}</h1>
         {safeTags[0] && (
           <Badge variant="secondary" className="bg-yellow-100 text-yellow-800">
             {safeTags[0]}
@@ -245,31 +281,47 @@ export default function ActivityDetailPage() {
           className="mt-2 block w-full text-sm"
           onChange={(event) => {
             const file = event.target.files?.[0];
+            event.target.value = '';
             if (!file || !activityId) return;
             void (async () => {
-              const blob = await compressImageFile(file);
-              const body = new FormData();
-              body.append('image', blob, 'photo.jpg');
-              await fetch(`/api/activities/${activityId}/photos/`, {
-                method: 'POST',
-                headers: { Authorization: `Bearer ${localStorage.getItem('authToken') ?? ''}` },
-                body,
-              });
-              await qc.invalidateQueries({ queryKey: [route] });
+              try {
+                const blob = await compressImageFile(file);
+                const body = new FormData();
+                body.append('image', blob, 'photo.jpg');
+                await apiRequest('POST', `/api/activities/${activityId}/photos/`, body);
+                await qc.invalidateQueries({ queryKey: [route] });
+                toast({ title: 'Photo added' });
+              } catch {
+                toast({
+                  title: 'Photo not added',
+                  description: 'Try again in a moment.',
+                  variant: 'destructive',
+                });
+              }
             })();
           }}
         />
       </label>
 
-      <div className="sticky bottom-0 -mx-4 border-t bg-background/95 p-3 backdrop-blur md:static md:mx-0 md:border-0 md:bg-transparent md:p-0">
+      <div className="sticky bottom-[var(--bottom-nav-offset)] -mx-4 border-t bg-background/95 p-3 backdrop-blur md:static md:mx-0 md:border-0 md:bg-transparent md:p-0">
         <Button
-          onClick={() => join.mutate()}
-          disabled={join.isPending}
-          className="w-full bg-green-600 hover:bg-green-700"
+          onClick={() => void startRsvp()}
+          disabled={rsvpPending}
+          className="w-full bg-[#a2033f] hover:bg-[#8a0336]"
         >
-          {join.isPending ? 'Joining…' : 'Join event'}
+          {rsvpPending ? 'Saving…' : "I'm going"}
         </Button>
       </div>
+      {whosComing ? (
+        <WhosComingDialog
+          activityTitle={safeTitle}
+          audience={audienceChipLabel(a as GatheringLike)}
+          data={whosComing}
+          pending={rsvpPending}
+          onClose={() => setWhosComing(null)}
+          onConfirm={(payload) => void confirmRsvp(payload)}
+        />
+      ) : null}
       {showCalendar && activityId ? (
         <AddToCalendarDialog
           summary={calendarEventSummary(safeTitle, rawTime)}

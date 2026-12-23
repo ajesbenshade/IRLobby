@@ -69,5 +69,6 @@ test('host form gates the checkbox, sends the gated value and keeps the form ope
 
 test('apiRequest errors carry status and body', () => {
   const client = readFileSync(path.resolve(__dirname, '../src/lib/queryClient.ts'), 'utf8');
-  assert.match(client, /throw Object\.assign\(new Error\(`\$\{res\.status\}: \$\{extractApiErrorMessage\(body, res\.statusText\)\}`\), \{\s*status: res\.status,\s*body,\s*\}\);/);
+  assert.match(client, /throw apiError\(res\.status, extractApiErrorMessage\(body, fallback\), body\);/);
+  assert.match(client, /const apiError = \(status: number, message: string, body\?: unknown\) =>/);
 });

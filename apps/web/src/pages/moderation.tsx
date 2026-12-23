@@ -124,7 +124,7 @@ export default function ModerationPage() {
   });
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 px-4 py-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Safety & moderation</h1>
         <p className="text-sm text-muted-foreground">
@@ -172,9 +172,7 @@ export default function ModerationPage() {
                 >
                   <div>
                     <p className="font-medium text-foreground">{item.blocked_username}</p>
-                    <p className="text-xs text-muted-foreground">
-                      Hidden from your feed
-                    </p>
+                    <p className="text-xs text-muted-foreground">Hidden from your feed</p>
                   </div>
                   <Button
                     size="sm"

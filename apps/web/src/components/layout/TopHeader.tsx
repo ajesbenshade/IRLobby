@@ -1,3 +1,4 @@
+import { SafeImage } from '@/components/SafeImage';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { SidebarTrigger } from '@/components/ui/sidebar';
@@ -64,15 +65,12 @@ export default function TopHeader({
             className="ml-1 flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border bg-[#f9e8ee] text-sm font-semibold text-[#a2033f] hover:ring-2 hover:ring-primary/40"
             aria-label="Profile"
           >
-            {user?.profileImageUrl ? (
-              <img
-                src={user.profileImageUrl}
-                alt={user.firstName ?? 'You'}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <span>{initials}</span>
-            )}
+            <SafeImage
+              src={user?.profileImageUrl}
+              alt={user?.firstName ?? 'You'}
+              className="h-full w-full object-cover"
+              fallback={<span>{initials}</span>}
+            />
           </Link>
         </div>
       </div>

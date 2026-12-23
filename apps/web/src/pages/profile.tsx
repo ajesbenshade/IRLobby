@@ -16,6 +16,7 @@ import {
   SHOW_ON_PROFILE,
   childrenDirectoryEnabled,
   emptyMailing,
+  FRANCONIA_CHURCH_NAME,
   franconiaChurchId,
   mailingProblem,
   mailingReady,
@@ -130,7 +131,7 @@ export default function Profile() {
   const baselineMailing = user?.mailingKnown ? serverMailing : acceptedMailing ?? emptyMailing();
   const baselineShowChildren = user?.showHouseholdKnown
     ? normalizeShowChildren(visibility, serverShowChildren)
-    : (acceptedChildren ?? false);
+    : acceptedChildren ?? false;
   const birthChanged = birthDate !== storedBirthDate;
   const dirty =
     sex !== serverSex ||
@@ -176,21 +177,17 @@ export default function Profile() {
           churchId = null;
         }
       }
-      const response = await apiRequest(
-        'PATCH',
-        API_ROUTES.USER_PROFILE,
-        {
-          ...profileSaveBody({
-            sex,
-            churchId,
-            mailing,
-            showHouseholdInDirectory: showChildren,
-            visibility,
-          }),
-          // An unchanged under-18 date is left off the request so other fields can still save.
-          ...(birthChanged ? { date_of_birth: birthDate } : {}),
-        },
-      );
+      const response = await apiRequest('PATCH', API_ROUTES.USER_PROFILE, {
+        ...profileSaveBody({
+          sex,
+          churchId,
+          mailing,
+          showHouseholdInDirectory: showChildren,
+          visibility,
+        }),
+        // An unchanged under-18 date is left off the request so other fields can still save.
+        ...(birthChanged ? { date_of_birth: birthDate } : {}),
+      });
       if (!response.ok) {
         throw new Error('Failed to save profile');
       }

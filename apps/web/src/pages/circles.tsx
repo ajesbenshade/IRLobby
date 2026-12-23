@@ -92,6 +92,7 @@ export default function CirclesPage() {
         />
       </label>
       {notice ? <p className="mt-3 text-sm text-red-800">{notice}</p> : null}
+      {circles.isLoading ? <p className="mt-6 text-sm text-[#6e6a68]">Loading circles…</p> : null}
       <ul className="mt-4 space-y-3">
         {(inbox.data ?? []).map((invite) => (
           <li

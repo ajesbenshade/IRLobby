@@ -57,7 +57,8 @@ const PageLoader = () => (
 );
 
 function AppRoutes() {
-  const { isAuthenticated, isLoading, needsOnboarding } = useAuth();
+  const { isAuthenticated, isLoading, needsOnboarding, token, user, profileError, retryProfile } =
+    useAuth();
   const location = useLocation();
 
   const authRouteState = { isAuthenticated, isLoading, needsOnboarding };
@@ -88,6 +89,26 @@ function AppRoutes() {
 
   if (isLoading) {
     return <PageLoader />;
+  }
+
+  if (token && !user && profileError) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#f6f1ee] px-6">
+        <div className="max-w-sm text-center">
+          <p className="font-display text-2xl text-[#222]">We couldn&apos;t load your profile</p>
+          <p className="mt-2 text-base text-[#6e6a68]">
+            Check your connection and try again. You are still signed in.
+          </p>
+          <button
+            type="button"
+            className="mt-6 inline-flex h-12 items-center justify-center rounded-full bg-[#a2033f] px-6 font-semibold text-white"
+            onClick={() => void retryProfile()}
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (

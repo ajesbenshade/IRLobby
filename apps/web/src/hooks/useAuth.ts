@@ -1,23 +1,24 @@
-import { API_ROUTES, type VibeAnswers } from '@shared/schema';
+import { API_ROUTES } from '@shared/schema';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, useEffect, useCallback } from 'react';
 
 import { toast } from '../hooks/use-toast';
+import { NETWORK_ERROR_MESSAGE, SESSION_EXPIRED_MESSAGE, statusOf } from '../lib/apiErrors';
+import {
+  AUTH_TOKEN_EVENT,
+  SESSION_EXPIRED_EVENT,
+  clearSession,
+  readAccessToken,
+  refreshSession,
+  storeSession,
+} from '../lib/authSession';
 import { apiRequest } from '../lib/queryClient';
-
-const AUTH_TOKEN_EVENT = 'irlobby:auth-token-changed';
-
-const dispatchAuthTokenChange = () => {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new Event(AUTH_TOKEN_EVENT));
-  }
-};
 
 export interface UserVibe {
   vibeProfile?: string;
   vibeTags?: string[];
   vibeDiscoverTags?: string[];
-  vibeAnswers?: VibeAnswers;
+  vibeAnswers?: Record<string, unknown>;
   vibeCompletedAt?: string;
   vibeQuizSkipped?: boolean;
 }
@@ -96,7 +97,7 @@ const normalizeVibe = (
       : undefined,
     vibeAnswers:
       vibeSource.vibeAnswers && typeof vibeSource.vibeAnswers === 'object'
-        ? (vibeSource.vibeAnswers as VibeAnswers)
+        ? (vibeSource.vibeAnswers as Record<string, unknown>)
         : undefined,
     vibeCompletedAt:
       typeof vibeSource.vibeCompletedAt === 'string' ? vibeSource.vibeCompletedAt : undefined,
@@ -127,7 +128,9 @@ const normalizeUser = (profile: Record<string, unknown>): User => {
     profileImageUrl:
       (typeof profile.profileImageUrl === 'string' ? profile.profileImageUrl : undefined) ??
       (typeof profile.avatarUrl === 'string' ? profile.avatarUrl : undefined) ??
-      (typeof profile.avatar_url === 'string' ? profile.avatar_url : undefined),
+      (typeof profile.avatar_url === 'string' && profile.avatar_url
+        ? profile.avatar_url
+        : undefined),
     bio: typeof profile.bio === 'string' ? profile.bio : undefined,
     interests: Array.isArray(profile.interests)
       ? profile.interests.filter((item): item is string => typeof item === 'string')
@@ -256,40 +259,52 @@ const resolveAuthTokens = (data: AuthResponsePayload) => {
 
 export function useAuth() {
   const queryClient = useQueryClient();
-  const [token, setToken] = useState<string | null>(localStorage.getItem('authToken'));
+  const [token, setToken] = useState<string | null>(readAccessToken);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const setAuthErrorMessage = useCallback((message: string | null) => {
     setAuthError((prev) => (prev === message ? prev : message));
   }, []);
 
-  const clearStoredCredentials = useCallback(() => {
-    localStorage.removeItem('authToken');
-    localStorage.removeItem('refreshToken');
-
-    localStorage.removeItem('userId');
-    dispatchAuthTokenChange();
-  }, []);
-
   useEffect(() => {
     const syncTokenFromStorage = () => {
-      const nextToken = localStorage.getItem('authToken');
+      const nextToken = readAccessToken();
       setToken((prevToken) => (prevToken === nextToken ? prevToken : nextToken));
+    };
+    const onSessionExpired = () => {
+      syncTokenFromStorage();
+      setAuthErrorMessage(SESSION_EXPIRED_MESSAGE);
     };
 
     window.addEventListener('storage', syncTokenFromStorage);
     window.addEventListener(AUTH_TOKEN_EVENT, syncTokenFromStorage);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
 
     return () => {
       window.removeEventListener('storage', syncTokenFromStorage);
       window.removeEventListener(AUTH_TOKEN_EVENT, syncTokenFromStorage);
+      window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
     };
-  }, []);
+  }, [setAuthErrorMessage]);
+
+  useEffect(() => {
+    if (!token) {
+      // Signed out, here or in another tab. Drop that member's cached data.
+      queryClient.removeQueries();
+      return;
+    }
+    // React Query pauses retries while it believes the browser is offline.
+    const refetchWhenBackOnline = () => {
+      void queryClient.invalidateQueries();
+    };
+    window.addEventListener('online', refetchWhenBackOnline);
+    return () => window.removeEventListener('online', refetchWhenBackOnline);
+  }, [token, queryClient]);
 
   useEffect(() => {
     if (authError) {
       toast({
-        title: 'Authentication issue',
+        title: 'Sign in again',
         description: authError,
         variant: 'destructive',
       });
@@ -304,12 +319,6 @@ export function useAuth() {
   } = useQuery<User | null, Error>({
     queryKey: [API_ROUTES.USER_PROFILE],
     enabled: !!token,
-    retry: (failureCount, queryError) => {
-      if (queryError instanceof Error && /401|403/.test(queryError.message)) {
-        return false;
-      }
-      return failureCount < 1;
-    },
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
     refetchOnWindowFocus: true,
@@ -321,36 +330,21 @@ export function useAuth() {
       }
 
       try {
+        // Refreshes an expired token first, and only reports 401 once the session is really over.
         const response = await apiRequest('GET', API_ROUTES.USER_PROFILE);
-
-        if (response.status === 401) {
-          console.warn('Invalid token detected, clearing authentication');
-          clearStoredCredentials();
-          setToken(null);
-          queryClient.setQueryData([API_ROUTES.USER_PROFILE], null);
-          setAuthErrorMessage('Your session has expired. Please sign in again.');
-          return null;
-        }
-
-        if (!response.ok) {
-          throw new Error(`Profile request failed: ${response.status}`);
-        }
-
         const profile = normalizeUser((await response.json()) as Record<string, unknown>);
         setAuthErrorMessage(null);
         return profile;
       } catch (fetchError) {
-        if (fetchError instanceof Error && fetchError.message.includes('401')) {
-          setAuthErrorMessage('Your session has expired. Please sign in again.');
-          clearStoredCredentials();
+        if (statusOf(fetchError) === 401) {
+          clearSession();
           setToken(null);
-          queryClient.setQueryData([API_ROUTES.USER_PROFILE], null);
+          setAuthErrorMessage(SESSION_EXPIRED_MESSAGE);
           return null;
         }
 
-        console.warn('Profile fetch failed:', fetchError);
-        setAuthErrorMessage('We could not load your profile. Please try again.');
-        throw fetchError;
+        setAuthErrorMessage(null);
+        throw fetchError instanceof Error ? fetchError : new Error(NETWORK_ERROR_MESSAGE);
       }
     },
   });
@@ -365,10 +359,8 @@ export function useAuth() {
 
   const handleAuthentication = useCallback(
     async (newToken: string, userId: string) => {
-      localStorage.setItem('authToken', newToken);
-      localStorage.setItem('userId', userId);
+      storeSession(newToken, userId);
       setToken(newToken);
-      dispatchAuthTokenChange();
       setAuthErrorMessage(null);
       await queryClient.invalidateQueries({ queryKey: [API_ROUTES.USER_PROFILE] });
       await queryClient.refetchQueries({ queryKey: [API_ROUTES.USER_PROFILE] });
@@ -400,9 +392,6 @@ export function useAuth() {
           : {}),
       });
       const data = (await response.json()) as AuthResponsePayload;
-      if (!response.ok) {
-        throw new Error(data.detail || data.error || 'Google sign-in failed');
-      }
       await persistOAuthResponse(data);
     },
     [persistOAuthResponse],
@@ -427,9 +416,6 @@ export function useAuth() {
           : {}),
       });
       const data = (await response.json()) as AuthResponsePayload;
-      if (!response.ok) {
-        throw new Error(data.detail || data.error || 'Apple sign-in failed');
-      }
       await persistOAuthResponse(data);
     },
     [persistOAuthResponse],
@@ -445,49 +431,36 @@ export function useAuth() {
 
   const logout = useCallback(async () => {
     try {
-      try {
-        await apiRequest('POST', API_ROUTES.AUTH_LOGOUT, {});
-      } catch (logoutRequestError) {
-        console.warn('Logout endpoint failed:', logoutRequestError);
-      }
-
-      clearStoredCredentials();
-      setToken(null);
-      setAuthErrorMessage(null);
-
-      await queryClient.cancelQueries({ type: 'all' });
-      queryClient.removeQueries();
-    } catch (logoutError) {
-      console.error('Logout error:', logoutError);
+      await apiRequest('POST', API_ROUTES.AUTH_LOGOUT, {});
+    } catch (logoutRequestError) {
+      console.warn('Logout endpoint failed:', logoutRequestError);
     }
-  }, [clearStoredCredentials, queryClient, setAuthErrorMessage]);
+
+    clearSession();
+    setToken(null);
+    setAuthErrorMessage(null);
+    await queryClient.cancelQueries({ type: 'all' });
+    queryClient.removeQueries();
+  }, [queryClient, setAuthErrorMessage]);
 
   const refreshToken = useCallback(async () => {
-    try {
-      const response = await apiRequest('POST', API_ROUTES.AUTH_REFRESH, {});
-      const data = await response.json();
-
-      if (typeof data.access !== 'string') {
-        throw new Error('Token refresh response missing access token');
-      }
-
-      localStorage.setItem('authToken', data.access);
-      setToken(data.access);
-      dispatchAuthTokenChange();
-      setAuthErrorMessage(null);
-      return data.access;
-    } catch (refreshError) {
-      console.error('Token refresh failed:', refreshError);
-      setAuthErrorMessage('Your session has expired. Please sign in again.');
-      await logout();
-      return null;
+    const current = readAccessToken();
+    if (!current) return null;
+    const outcome = await refreshSession(current);
+    if (outcome.status === 'refreshed') {
+      setToken(outcome.token);
+      return outcome.token;
     }
-  }, [logout, setAuthErrorMessage]);
+    // A refresh that got no answer leaves the session alone. Only a rejected one ends it.
+    return null;
+  }, []);
 
   return {
     user,
-    isAuthenticated: !!user,
-    isLoading,
+    isAuthenticated: !!token && !!user,
+    // A failed profile load with a token still stored is not "signed out". Keep the member in the
+    // recovery screen instead of bouncing them to login.
+    isLoading: !!token && !user && !error && isLoading,
     needsOnboarding: user?.onboardingCompleted === false,
     token,
     handleAuthentication,

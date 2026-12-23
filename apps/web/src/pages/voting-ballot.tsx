@@ -13,7 +13,7 @@ import {
 } from '@shared/voting';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 export default function VotingBallotPage() {
@@ -24,6 +24,8 @@ export default function VotingBallotPage() {
   const [picked, setPicked] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
+  const castingRef = useRef(false);
+  const closingRef = useRef(false);
   const voteQuery = useQuery({
     queryKey: ['vote', voteId],
     queryFn: () => fetchVote(voteId),
@@ -35,11 +37,26 @@ export default function VotingBallotPage() {
     await queryClient.invalidateQueries({ queryKey: ['vote', voteId] });
     await queryClient.invalidateQueries({ queryKey: ['votes'] });
   };
+
+  useEffect(() => {
+    setPicked(null);
+    setNotice(null);
+    setConfirmClose(false);
+    castingRef.current = false;
+    closingRef.current = false;
+  }, [voteId]);
+
   const cast = useMutation({
     mutationFn: (optionId: string) => castVote(voteId, optionId),
     onSuccess: refresh,
-    onError: (error) =>
-      setNotice(error instanceof VoteClientError ? error.message : VOTING_COPY.submitFailed),
+    onError: (error) => {
+      setNotice(error instanceof VoteClientError ? error.message : VOTING_COPY.submitFailed);
+      // A second tap, or a vote cast in another tab, comes back as already voted.
+      void refresh();
+    },
+    onSettled: () => {
+      castingRef.current = false;
+    },
   });
   const close = useMutation({
     mutationFn: () => closeVote(voteId),
@@ -49,6 +66,9 @@ export default function VotingBallotPage() {
     },
     onError: (error) =>
       setNotice(error instanceof VoteClientError ? error.message : VOTING_COPY.closeFailed),
+    onSettled: () => {
+      closingRef.current = false;
+    },
   });
 
   const open = vote ? isVoteOpen(vote) : false;
@@ -72,7 +92,21 @@ export default function VotingBallotPage() {
           </button>
         </header>
       )}
-      {voteQuery.isError ? <p className="text-sm text-red-800">{VOTING_COPY.loadFailed}</p> : null}
+      {voteQuery.isLoading ? (
+        <p className="mt-8 text-center text-sm text-[#6e6a68]">Loading this vote…</p>
+      ) : null}
+      {voteQuery.isError ? (
+        <div className="mt-8 text-center">
+          <p className="text-sm text-red-800">{VOTING_COPY.loadFailed}</p>
+          <button
+            type="button"
+            className="mt-3 font-semibold text-[#a2033f]"
+            onClick={() => void voteQuery.refetch()}
+          >
+            {VOTING_COPY.tryAgain}
+          </button>
+        </div>
+      ) : null}
       {vote ? (
         <>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -89,7 +123,7 @@ export default function VotingBallotPage() {
               </span>
             ))}
           </div>
-          <h1 className="mt-4 font-display text-[34px] font-bold leading-tight text-[#222]">
+          <h1 className="mt-4 break-words font-display text-[34px] font-bold leading-tight text-[#222]">
             {vote.title}
           </h1>
           <p className="mt-2 text-[15px] text-[#6e6a68]">{voteRowSubline(vote)}</p>
@@ -153,7 +187,8 @@ export default function VotingBallotPage() {
                 className="mt-4 flex h-14 w-full items-center justify-center rounded-full bg-[#a2033f] text-base font-semibold text-white disabled:opacity-60"
                 disabled={selected == null || cast.isPending}
                 onClick={() => {
-                  if (selected == null) return;
+                  if (selected == null || castingRef.current || cast.isPending) return;
+                  castingRef.current = true;
                   setNotice(null);
                   cast.mutate(selected);
                 }}
@@ -173,7 +208,11 @@ export default function VotingBallotPage() {
                   <button
                     type="button"
                     className="mt-2 font-semibold text-[#a2033f]"
-                    onClick={() => close.mutate()}
+                    onClick={() => {
+                      if (closingRef.current || close.isPending) return;
+                      closingRef.current = true;
+                      close.mutate();
+                    }}
                     disabled={close.isPending}
                   >
                     {VOTING_COPY.closeNow}

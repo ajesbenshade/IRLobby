@@ -403,7 +403,7 @@ export default function Discovery() {
       </div>
 
       {showGatherings ? (
-        <ul className="grid gap-3 p-4 lg:grid-cols-2">
+        <ul className="grid min-w-0 gap-3 p-4 lg:grid-cols-2">
           {activities
             .filter((activity) => !passedGatherings.includes(activity.id))
             .map((activity) => {
@@ -420,16 +420,19 @@ export default function Discovery() {
                     })
                   : 'Time to be announced';
               return (
-                <li key={activity.id} className="rounded-2xl border bg-card p-4 shadow-sm">
+                <li
+                  key={activity.id}
+                  className="min-w-0 overflow-hidden rounded-2xl border bg-card p-4 shadow-sm"
+                >
                   <button
                     type="button"
-                    className="block w-full text-left"
+                    className="block w-full min-w-0 text-left"
                     onClick={() => {
                       setSelectedActivityId(activity.id);
                       setShowDetailsModal(true);
                     }}
                   >
-                    <h3 className="font-display text-[20px] font-bold text-foreground">
+                    <h3 className="break-words font-display text-[20px] font-bold text-foreground">
                       {activity.title}
                     </h3>
                     <p className="mt-2 flex items-center text-sm text-muted-foreground">
@@ -437,9 +440,9 @@ export default function Discovery() {
                       {whenLabel}
                     </p>
                     {activity.location ? (
-                      <p className="mt-1 flex items-center text-sm text-muted-foreground">
+                      <p className="mt-1 flex min-w-0 items-center text-sm text-muted-foreground">
                         <MapPin className="mr-2 h-4 w-4 shrink-0" />
-                        <span className="truncate">{activity.location}</span>
+                        <span className="min-w-0 truncate">{activity.location}</span>
                       </p>
                     ) : null}
                     <p className="mt-1 flex items-center text-sm text-muted-foreground">

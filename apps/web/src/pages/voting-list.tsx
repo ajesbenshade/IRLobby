@@ -39,13 +39,17 @@ export default function VotingList({ activeId }: { activeId?: string }) {
         <h1 className="font-display text-[34px] font-bold leading-tight text-[#222]">
           {VOTING_COPY.title}
         </h1>
-        <Link
-          to="/app/voting/new"
-          aria-label={VOTING_COPY.newVote}
-          className="flex h-12 w-12 items-center justify-center rounded-full bg-[#a2033f] text-white"
-        >
-          <Plus className="h-6 w-6" aria-hidden />
-        </Link>
+        {canCreate ? (
+          <Link
+            to="/app/voting/new"
+            aria-label={VOTING_COPY.newVote}
+            className="flex h-12 w-12 items-center justify-center rounded-full bg-[#a2033f] text-white"
+          >
+            <Plus className="h-6 w-6" aria-hidden />
+          </Link>
+        ) : (
+          <span className="h-12 w-12" aria-hidden />
+        )}
       </div>
       {list.isLoading ? <VoteSkeletons /> : null}
       {list.isError ? (
@@ -119,7 +123,7 @@ function VoteSection({
               >
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
-                    <span className="block font-display text-xl font-bold leading-snug text-[#222]">
+                    <span className="block break-words font-display text-xl font-bold leading-snug text-[#222]">
                       {vote.title}
                     </span>
                     {vote.hasVoted ? (

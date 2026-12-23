@@ -129,7 +129,7 @@ export function ListSkeleton({ count = 4 }: { count?: number }) {
 
 export function ChatSkeleton({ header }: { header?: ReactNode }) {
   return (
-    <div className="flex h-screen flex-col bg-white dark:bg-gray-950">
+    <div className="flex h-[calc(100dvh-4rem-env(safe-area-inset-top))] flex-col overflow-hidden bg-white dark:bg-gray-950">
       {header}
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
         {Array.from({ length: 5 }).map((_, index) => (

@@ -15,6 +15,7 @@ from django.db.models.functions import Lower
 from activities.eligibility import age_on, ny_today
 from activities.household_rules import minor_account_for_dependent
 from activities.models import HouseholdDependent
+from utils.search import clean_search_text
 
 from .models import User
 from .social import blocked_user_ids
@@ -111,6 +112,20 @@ def household_children_for(parent) -> list[dict]:
     return rows
 
 
+def directory_search_q(query: str | None) -> Q:
+    """Every word must match the first or last name, so "maria smith" finds Maria Smith.
+
+    Rows show "Maria S.", so a lone letter beside another word is an initial, not a substring.
+    """
+    words = [word.strip(".") for word in clean_search_text(query).split()]
+    words = [word for word in words if word]
+    match = Q()
+    for word in words:
+        lookup = "istartswith" if len(word) == 1 and len(words) > 1 else "icontains"
+        match &= Q(**{f"first_name__{lookup}": word}) | Q(**{f"last_name__{lookup}": word})
+    return match
+
+
 def directory_queryset(viewer, query: str | None = None):
     """Members of the viewer's church with church visibility, 18+ (or no birth date), not blocked.
 
@@ -127,9 +142,7 @@ def directory_queryset(viewer, query: str | None = None):
     ).filter(at_least_18_q())
     if hidden:
         qs = qs.exclude(pk__in=hidden)
-    text = (query or "").strip()
-    if text:
-        qs = qs.filter(Q(first_name__icontains=text) | Q(last_name__icontains=text))
+    qs = qs.filter(directory_search_q(query))
     if viewer_may_see_household_children(viewer):
         qs = qs.prefetch_related(_directory_child_prefetch())
     return qs.order_by(Lower("first_name"), Lower("last_name"), "id")

@@ -21,6 +21,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from users.social import full_name, is_blocked_either_way, short_name
+from utils.search import clean_search_text
 
 from .access import is_activity_host, is_church_admin, user_has_going_rsvp
 from .approval import (
@@ -122,7 +123,7 @@ def church_payload(church) -> dict:
 @permission_classes([IsAuthenticated])
 def church_list_create(request):
     if request.method == "GET":
-        query = (request.query_params.get("q") or "").strip()
+        query = clean_search_text(request.query_params.get("q"))
         churches = Church.objects.all()
         if query:
             churches = churches.filter(name__icontains=query)

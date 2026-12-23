@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import AccessToken
 
 from activities.eligibility import age_on, ny_today
 from activities.models import Church, HouseholdDependent
@@ -561,6 +562,73 @@ class BallotApiTests(APITestCase):
         )
         self.assertEqual(vote.status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(vote.data["code"], "not_eligible")
+
+    def test_changing_churches_ends_access_to_the_old_churchs_ballots(self):
+        circle_ballot = self.create(self.circle_admin, circle_ids=[self.young.id]).data
+        church_ballot = self.create(self.church_admin, whole_church=True).data
+        choice_id = circle_ballot["choices"][0]["id"]
+
+        # Memberships and authorship are not deleted when church_id changes.
+        for user in (self.member, self.circle_admin):
+            for church in (self.other_church, None):
+                user.church = church
+                user.save(update_fields=["church"])
+                self.client.force_authenticate(user)
+                listed = self.client.get(reverse("ballot-list")).data
+                self.assertEqual(listed, {"open": [], "closed": []})
+                for ballot in (circle_ballot, church_ballot):
+                    pk = [ballot["id"]]
+                    self.assertEqual(
+                        self.client.get(reverse("ballot-detail", args=pk)).status_code, 404
+                    )
+                    vote = self.client.post(
+                        reverse("ballot-vote", args=pk), {"choice_id": choice_id}, format="json"
+                    )
+                    self.assertEqual(vote.status_code, 404)
+                    self.assertEqual(
+                        self.client.post(reverse("ballot-close", args=pk)).status_code, 404
+                    )
+        self.assertFalse(BallotVote.objects.exists())
+        self.assertTrue(all(ballot.is_open_at() for ballot in Ballot.objects.all()))
+
+        self.member.church = self.church
+        self.member.save(update_fields=["church"])
+        self.client.force_authenticate(self.member)
+        back = self.client.post(
+            reverse("ballot-vote", args=[circle_ballot["id"]]),
+            {"choice_id": choice_id},
+            format="json",
+        )
+        self.assertEqual(back.status_code, status.HTTP_201_CREATED)
+
+    def test_a_repeated_cast_keeps_the_first_vote(self):
+        ballot = self.create(self.circle_admin, circle_ids=[self.young.id]).data
+        yes, no = (choice["id"] for choice in ballot["choices"])
+        self.client.force_authenticate(self.member)
+        url = reverse("ballot-vote", args=[ballot["id"]])
+        self.assertEqual(self.client.post(url, {"choice_id": yes}, format="json").status_code, 201)
+        for choice_id in (yes, no):
+            again = self.client.post(url, {"choice_id": choice_id}, format="json")
+            self.assertEqual(again.status_code, 400)
+            self.assertEqual(again.data["code"], "already_voted")
+        vote = BallotVote.objects.get()
+        self.assertEqual((vote.user_id, vote.choice_id), (self.member.id, yes))
+
+    def test_an_expired_or_malformed_token_is_401_and_records_nothing(self):
+        ballot = self.create(self.circle_admin, circle_ids=[self.young.id]).data
+        self.client.force_authenticate(None)
+        expired = AccessToken.for_user(self.member)
+        expired.set_exp(lifetime=-timedelta(minutes=1))
+        for token in (str(expired), "not-a-token"):
+            self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+            self.assertEqual(self.client.get(reverse("ballot-list")).status_code, 401)
+            vote = self.client.post(
+                reverse("ballot-vote", args=[ballot["id"]]),
+                {"choice_id": ballot["choices"][0]["id"]},
+                format="json",
+            )
+            self.assertEqual(vote.status_code, 401)
+        self.assertFalse(BallotVote.objects.exists())
 
     def test_null_author_still_lists_for_the_circle(self):
         created = self.create(self.circle_admin, circle_ids=[self.young.id])

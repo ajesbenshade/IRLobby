@@ -6,6 +6,7 @@ Visibility follows prayer circles, then the voting-member gate:
 - Otherwise only voting members of the chosen circles, plus the author.
 - A church admin who is a voting member sees every ballot in their church.
 - Someone outside the circle, in another church, or not a voting member gets nothing.
+  A circle membership or authorship left behind after changing churches does not count.
   Household children are not accounts. Under-18 accounts are not voting members
   until ``voting_member_attested_at`` exists; then that timestamp is the gate.
 
@@ -47,11 +48,22 @@ class BallotActionError(Exception):
         self.data = data
 
 
+def church_circle_memberships(user):
+    """Memberships in circles of the viewer's current church.
+
+    Changing ``church_id`` does not delete old membership rows, so every ballot check goes
+    through here instead of reading ``CircleMembership`` directly.
+    """
+    if not getattr(user, "church_id", None):
+        return CircleMembership.objects.none()
+    return CircleMembership.objects.filter(user=user, circle__church_id=user.church_id)
+
+
 def viewer_flags(user) -> dict:
     member_ids: set[int] = set()
     admin_ids: set[int] = set()
     if getattr(user, "is_authenticated", False):
-        for circle_id, is_admin in CircleMembership.objects.filter(user=user).values_list(
+        for circle_id, is_admin in church_circle_memberships(user).values_list(
             "circle_id", "is_admin"
         ):
             member_ids.add(circle_id)
@@ -66,15 +78,15 @@ def viewer_flags(user) -> dict:
 
 
 def visible_ballot_ids(user):
-    if not is_voting_member(user):
+    if not is_voting_member(user) or not user.church_id:
         return Ballot.objects.none().values("id")
-    member_circles = CircleMembership.objects.filter(user=user).values("circle_id")
-    visibility = Q(author=user) | Q(circles__in=member_circles)
-    if user.church_id:
-        visibility |= Q(whole_church=True, church_id=user.church_id)
-        if is_church_admin(user):
-            visibility |= Q(church_id=user.church_id)
-    return Ballot.objects.filter(visibility).values("id").distinct()
+    ballots = Ballot.objects.filter(church_id=user.church_id)
+    if not is_church_admin(user):
+        member_circles = church_circle_memberships(user).values("circle_id")
+        ballots = ballots.filter(
+            Q(author=user) | Q(circles__in=member_circles) | Q(whole_church=True)
+        )
+    return ballots.values("id").distinct()
 
 
 def annotated_ballots(user):
@@ -94,19 +106,21 @@ def annotated_ballots(user):
 
 
 def user_in_audience(user, ballot) -> bool:
-    if ballot.whole_church and user.church_id and user.church_id == ballot.church_id:
+    if not user.church_id or user.church_id != ballot.church_id:
+        return False
+    if ballot.whole_church:
         return True
-    return CircleMembership.objects.filter(user=user, circle__ballots=ballot).exists()
+    return church_circle_memberships(user).filter(circle__ballots=ballot).exists()
 
 
 def user_can_manage(user, ballot) -> bool:
     if not is_voting_member(user):
         return False
-    if user.church_id and user.church_id == ballot.church_id and is_church_admin(user):
+    if not user.church_id or user.church_id != ballot.church_id:
+        return False
+    if is_church_admin(user):
         return True
-    return CircleMembership.objects.filter(
-        user=user, is_admin=True, circle__ballots=ballot
-    ).exists()
+    return church_circle_memberships(user).filter(is_admin=True, circle__ballots=ballot).exists()
 
 
 def visible_ballot(user, pk) -> Ballot:

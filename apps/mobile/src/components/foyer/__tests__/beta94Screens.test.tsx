@@ -119,7 +119,7 @@ describe('church step (frames 242-244)', () => {
     fireEvent.press(screen.getByTestId('church-not-listed'));
     expect(screen.getByTestId('church-not-listed-title').props.children).toBe("My church isn't listed");
     expect(screen.getByTestId('church-not-listed-body').props.children).toBe(
-      "The Foyer is being tested with a few Mennonite churches right now. Email support@irlobby.com and we'll look at adding yours.",
+      "The Foyer is being tested with a few churches right now. Email support@irlobby.com and we'll look at adding yours.",
     );
     fireEvent.press(screen.getByTestId('church-not-listed-ok'));
     await waitFor(() => expect(screen.queryByTestId('church-not-listed-body')).toBeNull());

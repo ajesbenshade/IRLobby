@@ -34,11 +34,24 @@ class ConversationSerializer(serializers.ModelSerializer):
     activityId = serializers.IntegerField(
         source="match.activity.id", read_only=True, allow_null=True
     )
+    # The gathering's name. `match` is "Match between <username> and <username>".
+    activityTitle = serializers.CharField(
+        source="match.activity.title", read_only=True, allow_null=True
+    )
     otherUserId = serializers.SerializerMethodField()
 
     class Meta:
         model = Conversation
-        fields = ("id", "match", "matchId", "activityId", "otherUserId", "messages", "created_at")
+        fields = (
+            "id",
+            "match",
+            "matchId",
+            "activityId",
+            "activityTitle",
+            "otherUserId",
+            "messages",
+            "created_at",
+        )
         read_only_fields = ("id", "created_at")
 
     def get_messages(self, obj):

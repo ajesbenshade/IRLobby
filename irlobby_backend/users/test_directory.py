@@ -7,6 +7,7 @@ from django.conf import settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import AccessToken
 
 from activities.eligibility import ny_today
 from activities.models import FRANCONIA_CHURCH_NAME, Church, HouseholdDependent
@@ -337,6 +338,30 @@ class DirectoryApiTests(APITestCase):
         self.assertEqual(self.ids(q=""), [quinn.id, maria.id])
         self.assertEqual(self.ids(q="   "), [quinn.id, maria.id])
         self.assertEqual(self.ids(q="leak-maria"), [])
+
+    def test_search_matches_the_name_as_it_is_shown(self):
+        maria = make("maria", "Maria", self.franconia, last="Smith", profile_visibility="church")
+        make("marian", "Marian", self.franconia, last="Jones", profile_visibility="church")
+        self.assertEqual(self.ids(q="Maria S."), [maria.id])
+        self.assertEqual(self.ids(q="maria smith"), [maria.id])
+        self.assertEqual(self.ids(q="smith  maria"), [maria.id])
+        self.assertEqual(self.ids(q="maria quinn"), [])
+
+    def test_search_survives_input_postgres_rejects(self):
+        maria = make("maria", "Maria", self.franconia, last="Smith", profile_visibility="church")
+        self.assertEqual(self.ids(q="\x00"), [maria.id])
+        self.assertEqual(self.ids(q="mar\x00"), [maria.id])
+        self.assertEqual(self.ids(q="x" * 5000), [])
+        self.client.force_authenticate(self.viewer)
+        for name in ("church-list", "circle-list"):
+            response = self.client.get(reverse(name), {"q": "\x00"})
+            self.assertEqual(response.status_code, status.HTTP_200_OK, name)
+
+    def test_an_expired_token_is_401(self):
+        expired = AccessToken.for_user(self.viewer)
+        expired.set_exp(lifetime=-timedelta(minutes=1))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {expired}")
+        self.assertEqual(self.client.get(DIRECTORY_URL).status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_sorted_by_first_name_then_last_name_then_id(self):
         zoe = make("zoe", "Zoe", self.franconia, last="Adams", profile_visibility="church")

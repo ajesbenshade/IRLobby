@@ -120,16 +120,18 @@ class BallotSerializer(serializers.ModelSerializer):
         flags = _flags(self)
         if not flags["voting_member"] or user is None:
             return False
-        if flags["church_admin"] and user.church_id and user.church_id == obj.church_id:
+        if not user.church_id or user.church_id != obj.church_id:
+            return False
+        if flags["church_admin"]:
             return True
         admin_ids = flags["admin_circle_ids"]
         return any(circle.id in admin_ids for circle in obj.circles.all())
 
     def _in_audience(self, obj) -> bool:
         user = _viewer(self)
-        if user is None:
+        if user is None or not user.church_id or user.church_id != obj.church_id:
             return False
-        if obj.whole_church and user.church_id and user.church_id == obj.church_id:
+        if obj.whole_church:
             return True
         member_ids = _flags(self)["member_circle_ids"]
         return any(circle.id in member_ids for circle in obj.circles.all())

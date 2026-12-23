@@ -13,7 +13,24 @@ const ScreenLoader = () => (
 );
 
 export default function Home() {
-  const { user } = useAuth();
+  const { user, profileError, retryProfile } = useAuth();
+
+  if (!user && profileError) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-8">
+        <div className="text-center">
+          <p className="font-semibold text-[#222]">We couldn&apos;t load your profile.</p>
+          <button
+            type="button"
+            className="mt-3 font-semibold text-[#a2033f]"
+            onClick={() => void retryProfile()}
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!user) {
     return <ScreenLoader />;

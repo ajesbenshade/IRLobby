@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from moderation.reporting import file_report
+from utils.search import clean_search_text
 
 from .circle_policy import (
     MEMBER_PREVIEW_LIMIT,
@@ -55,7 +56,7 @@ class CircleListCreateView(APIView):
 
     def get(self, request):
         circles = annotated_circles(request.user)
-        query = " ".join((request.query_params.get("q") or "").split())[:80]
+        query = clean_search_text(request.query_params.get("q"))
         if query:
             circles = circles.filter(name__icontains=query)
         payload = CircleSerializer(circles, many=True, context={"request": request}).data
@@ -229,7 +230,7 @@ def remove_circle_admin(request, pk, user_id):
 def circle_people(request, pk):
     circle = circle_or_404(request.user, pk)
     require_admin(request.user, circle)
-    people = search_people(circle, request.user, request.query_params.get("q") or "")
+    people = search_people(circle, request.user, clean_search_text(request.query_params.get("q")))
     return Response({"people": people})
 
 

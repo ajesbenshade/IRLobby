@@ -1,0 +1,1 @@
+import{a as e}from"./vendor-BkOd8O4q.js";function t(t){const n=`(min-width: ${t}px)`,[a,i]=e.useState(()=>"undefined"!=typeof window&&window.matchMedia(n).matches);return e.useEffect(()=>{const e=window.matchMedia(n),t=()=>i(e.matches);return t(),e.addEventListener("change",t),()=>e.removeEventListener("change",t)},[n]),a}export{t as u};

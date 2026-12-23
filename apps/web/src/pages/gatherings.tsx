@@ -1,3 +1,4 @@
+import { SafeImage } from '@/components/SafeImage';
 import {
   coverPhotoUrl,
   isUpcomingGathering,
@@ -47,6 +48,8 @@ export default function GatheringsPage() {
     rows.filter((row) =>
       segment === 'upcoming' ? isUpcomingGathering(row.time) : !isUpcomingGathering(row.time),
     );
+  const loading = hosted.isLoading || going.isLoading;
+  const failed = hosted.isError || going.isError;
 
   return (
     <div className="mx-auto min-h-screen w-full bg-[#f6f1ee] px-5 pb-[calc(var(--bottom-nav-offset)+1rem)] pt-8">
@@ -75,6 +78,22 @@ export default function GatheringsPage() {
         ))}
       </div>
       <ChatsSection />
+      {loading ? <p className="mt-6 text-sm text-[#6e6a68]">Loading your gatherings…</p> : null}
+      {failed ? (
+        <div className="mt-6">
+          <p className="text-sm text-red-800">Your gatherings could not be loaded.</p>
+          <button
+            type="button"
+            className="mt-2 font-semibold text-[#a2033f]"
+            onClick={() => {
+              void hosted.refetch();
+              void going.refetch();
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
       {/* lg: hosting | going. Below lg this wrapper is a plain stack (phone unchanged). */}
       <div className="gatherings-columns lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
         <Section
@@ -113,13 +132,14 @@ function Section({
               key={String(row.id)}
               className="flex items-center gap-3 rounded-[16px] bg-white p-3"
             >
-              {photo ? (
-                <img src={photo} alt="" className="h-14 w-14 rounded-xl object-cover" />
-              ) : (
-                <div className="h-14 w-14 rounded-xl bg-[#e7d7cc]" />
-              )}
+              <SafeImage
+                src={photo}
+                alt=""
+                className="h-14 w-14 shrink-0 rounded-xl object-cover"
+                fallback={<div className="h-14 w-14 shrink-0 rounded-xl bg-[#e7d7cc]" />}
+              />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-display text-[16px]">{row.title}</p>
+                <p className="line-clamp-2 break-words font-display text-[16px]">{row.title}</p>
                 <p className="text-sm text-[#6e6a68]">{formatWhen(row.time)}</p>
                 <p className="text-sm text-[#6e6a68]">{summary(row)}</p>
               </div>
@@ -141,6 +161,7 @@ interface ChatRow {
   id: number;
   match: string;
   matchId: number;
+  activityTitle?: string | null;
 }
 
 function ChatsSection() {
@@ -153,6 +174,23 @@ function ChatsSection() {
     retry: 1,
   });
   const rows = chats.data ?? [];
+  if (chats.isLoading) {
+    return <p className="mt-6 text-sm text-[#6e6a68]">Loading chats…</p>;
+  }
+  if (chats.isError) {
+    return (
+      <div className="mt-6">
+        <p className="text-sm text-red-800">Chats could not be loaded.</p>
+        <button
+          type="button"
+          className="mt-2 font-semibold text-[#a2033f]"
+          onClick={() => void chats.refetch()}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
   if (rows.length === 0) return null;
   return (
     <section className="mt-6">
@@ -162,9 +200,9 @@ function ChatsSection() {
           <Link
             key={row.id}
             to={`/app/gatherings/${row.matchId}/chat`}
-            className="block rounded-[16px] bg-white p-3 font-display text-[16px]"
+            className="block break-words rounded-[16px] bg-white p-3 font-display text-[16px]"
           >
-            {row.match}
+            {row.activityTitle?.trim() || 'Chat'}
           </Link>
         ))}
       </div>

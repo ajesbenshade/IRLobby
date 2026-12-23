@@ -8,14 +8,17 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from activities.access import user_can_access_activity_chat
 from activities.models import Activity, ActivityParticipant
 from matches.models import Match
 from users.social import blocked_user_ids
+from utils.sanitize import strip_html
 
 from .access import can_read_conversation, can_send_in_conversation
 from .models import Conversation, Message
+from .realtime import conversation_group, message_event
 
 
 def _query_activity_id(scope):
@@ -28,6 +31,10 @@ def _query_activity_id(scope):
         return None
     return values[0]
 
+
+# Close code for a socket whose viewer can no longer read the conversation. Clients stop
+# reconnecting on it; any other close is treated as a dropped connection.
+CLOSE_NOT_ALLOWED = 4403
 
 PRESENCE_TTL_SECONDS = 120
 TYPING_TTL_SECONDS = 10
@@ -44,23 +51,54 @@ async def get_redis_client():
     return _redis_client
 
 
+async def _best_effort(operation, default=None):
+    """Presence, typing, and read markers are hints. Losing Redis must not drop the chat."""
+    try:
+        return await operation(await get_redis_client())
+    except (RedisError, OSError):
+        logger.warning("chat.presence_unavailable", exc_info=True)
+        return default
+
+
 async def set_user_online(user_id):
-    redis = await get_redis_client()
-    await redis.setex(f"user_online:{user_id}", PRESENCE_TTL_SECONDS, "1")
+    await _best_effort(
+        lambda redis: redis.setex(f"user_online:{user_id}", PRESENCE_TTL_SECONDS, "1")
+    )
 
 
 async def clear_user_online(user_id):
-    redis = await get_redis_client()
-    await redis.delete(f"user_online:{user_id}")
+    await _best_effort(lambda redis: redis.delete(f"user_online:{user_id}"))
 
 
 async def is_user_online(user_id):
-    redis = await get_redis_client()
-    return bool(await redis.get(f"user_online:{user_id}"))
+    return bool(await _best_effort(lambda redis: redis.get(f"user_online:{user_id}")))
+
+
+def _decode_object(text_data):
+    """The JSON object in a text frame, or None for binary, malformed, or non-object frames."""
+    if text_data is None:
+        return None
+    try:
+        payload = json.loads(text_data)
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _positive_int(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
 
 
 class ActivityChatConsumer(AsyncWebsocketConsumer):
     async def connect(self):
+        # disconnect() also runs for a connection rejected below.
+        self.user = None
+        self.activity_rooms = set()  # Track which activity rooms this user is in
+
         # Check if user is authenticated
         user = self.scope.get("user", AnonymousUser())
         if user.is_anonymous:
@@ -76,7 +114,6 @@ class ActivityChatConsumer(AsyncWebsocketConsumer):
 
         await self.accept()
         self.user = user
-        self.activity_rooms = set()  # Track which activity rooms this user is in
         await set_user_online(self.user.id)
 
     async def disconnect(self, close_code):
@@ -94,15 +131,21 @@ class ActivityChatConsumer(AsyncWebsocketConsumer):
                     },
                 },
             )
-        if hasattr(self, "user") and self.user and not self.user.is_anonymous:
+        if self.user is not None:
             await clear_user_online(self.user.id)
 
-    async def receive(self, text_data):
+    async def receive(self, text_data=None, bytes_data=None):
+        text_data_json = _decode_object(text_data)
+        if text_data_json is None:
+            await self.send(text_data=json.dumps({"error": "Invalid JSON format"}))
+            return
+
         try:
-            text_data_json = json.loads(text_data)
             message_type = text_data_json.get("type")
 
-            if message_type == "join_activity":
+            if message_type == "ping":
+                await self.send(text_data=json.dumps({"type": "pong"}))
+            elif message_type == "join_activity":
                 await self.join_activity(text_data_json)
             elif message_type == "leave_activity":
                 await self.leave_activity(text_data_json)
@@ -113,13 +156,11 @@ class ActivityChatConsumer(AsyncWebsocketConsumer):
             elif message_type == "read_message":
                 await self.handle_read_receipt(text_data_json)
 
-        except json.JSONDecodeError:
-            await self.send(text_data=json.dumps({"error": "Invalid JSON format"}))
-        except Exception as e:
-            await self.send(text_data=json.dumps({"error": str(e)}))
+        except Exception:
+            logger.exception("chat.activity_socket_error")
+            await self.send(text_data=json.dumps({"error": "Something went wrong. Try again."}))
         else:
-            if hasattr(self, "user") and self.user and not self.user.is_anonymous:
-                await set_user_online(self.user.id)
+            await set_user_online(self.user.id)
 
     async def join_activity(self, data):
         activity_id = data.get("activityId")
@@ -225,26 +266,26 @@ class ActivityChatConsumer(AsyncWebsocketConsumer):
         return sender_id in blocked_user_ids(user)
 
     async def handle_typing(self, data):
-        activity_id = data.get("activityId")
-        if not activity_id:
+        activity_id = _positive_int(data.get("activityId"))
+        room_group_name = f"activity_chat_{activity_id}"
+        # Joining checks access. Without it, anyone could send events into any gathering's room.
+        if activity_id is None or room_group_name not in self.activity_rooms:
             return
 
         is_typing = bool(data.get("isTyping", True))
-        redis = await get_redis_client()
         key = f"typing:activity:{activity_id}:{self.user.id}"
         if is_typing:
-            await redis.setex(key, TYPING_TTL_SECONDS, "1")
+            await _best_effort(lambda redis: redis.setex(key, TYPING_TTL_SECONDS, "1"))
         else:
-            await redis.delete(key)
+            await _best_effort(lambda redis: redis.delete(key))
 
-        room_group_name = f"activity_chat_{activity_id}"
         await self.channel_layer.group_send(
             room_group_name,
             {
                 "type": "typing_indicator",
                 "payload": {
                     "type": "activity.typing",
-                    "activityId": int(activity_id),
+                    "activityId": activity_id,
                     "userId": self.user.id,
                     "isTyping": is_typing,
                 },
@@ -252,25 +293,26 @@ class ActivityChatConsumer(AsyncWebsocketConsumer):
         )
 
     async def handle_read_receipt(self, data):
-        activity_id = data.get("activityId")
-        message_id = data.get("messageId")
-        if not activity_id or not message_id:
+        activity_id = _positive_int(data.get("activityId"))
+        message_id = _positive_int(data.get("messageId"))
+        room_group_name = f"activity_chat_{activity_id}"
+        if activity_id is None or message_id is None or room_group_name not in self.activity_rooms:
             return
 
-        redis = await get_redis_client()
         key = f"read:activity:{activity_id}:{self.user.id}"
-        await redis.setex(key, READ_RECEIPT_TTL_SECONDS, str(message_id))
+        await _best_effort(
+            lambda redis: redis.setex(key, READ_RECEIPT_TTL_SECONDS, str(message_id))
+        )
 
-        room_group_name = f"activity_chat_{activity_id}"
         await self.channel_layer.group_send(
             room_group_name,
             {
                 "type": "read_receipt",
                 "payload": {
                     "type": "activity.read",
-                    "activityId": int(activity_id),
+                    "activityId": activity_id,
                     "userId": self.user.id,
-                    "messageId": int(message_id),
+                    "messageId": message_id,
                 },
             },
         )
@@ -325,16 +367,18 @@ class ActivityChatConsumer(AsyncWebsocketConsumer):
                     conversation=conversation, sender=user, text=message_text
                 )
                 return message
-        except Exception as e:
-            print(f"Error saving message: {e}")
-            return None
+        except Exception:
+            logger.exception("chat.activity_message_save_failed")
+        return None
 
 
 class ChatConsumer(AsyncWebsocketConsumer):
     async def connect(self):
         started_at = time.monotonic()
         self.conversation_id = self.scope["url_route"]["kwargs"]["conversation_id"]
-        self.room_group_name = f"chat_{self.conversation_id}"
+        self.room_group_name = conversation_group(self.conversation_id)
+        # disconnect() also runs for a rejected connection, which must not touch the room.
+        self.joined = False
 
         # Check if user is authenticated and authorized
         user = self.scope.get("user", AnonymousUser())
@@ -363,6 +407,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
         # Join room group
         await self.channel_layer.group_add(self.room_group_name, self.channel_name)
+        self.joined = True
 
         await self.accept()
         await set_user_online(user.id)
@@ -389,6 +434,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
         )
 
     async def disconnect(self, close_code):
+        if not self.joined:
+            return
         # Leave room group
         await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
         user = self.scope.get("user", AnonymousUser())
@@ -407,16 +454,21 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 },
             )
 
-    async def receive(self, text_data):
-        try:
-            text_data_json = json.loads(text_data)
-        except json.JSONDecodeError:
+    async def receive(self, text_data=None, bytes_data=None):
+        text_data_json = _decode_object(text_data)
+        if text_data_json is None:
             await self.send(
                 text_data=json.dumps({"type": "error", "message": "Invalid JSON payload."})
             )
             return
 
         message_type = text_data_json.get("type")
+        if message_type == "ping":
+            # Browsers cannot send protocol pings, so the web client uses this to notice a
+            # connection that a proxy dropped without closing.
+            await self.send(text_data=json.dumps({"type": "pong"}))
+            await set_user_online(self.scope["user"].id)
+            return
         if message_type == "typing":
             await self.handle_typing(text_data_json)
             await set_user_online(self.scope["user"].id)
@@ -426,7 +478,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             await set_user_online(self.scope["user"].id)
             return
 
-        message = str(text_data_json.get("message", "")).strip()
+        message = strip_html(str(text_data_json.get("message") or "")).strip()
         if not message:
             await self.send(
                 text_data=json.dumps({"type": "error", "message": "Message is required."})
@@ -448,27 +500,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
         saved_message = await self.save_message(user, self.conversation_id, message)
 
         # Send message to room group
-        await self.channel_layer.group_send(
-            self.room_group_name,
-            {
-                "type": "chat_message",
-                "payload": {
-                    "type": "chat.message",
-                    "conversationId": int(self.conversation_id),
-                    "id": saved_message.id,
-                    "message": saved_message.text,
-                    "userId": saved_message.sender.id,
-                    "user": {
-                        "id": saved_message.sender.id,
-                        "firstName": saved_message.sender.first_name,
-                    },
-                    "createdAt": saved_message.created_at.isoformat(),
-                },
-            },
-        )
+        await self.channel_layer.group_send(self.room_group_name, message_event(saved_message))
         await set_user_online(user.id)
 
     async def chat_message(self, event):
+        # Access can end while the socket is open: unfriended, RSVP withdrawn, stopped praying.
+        if not await self.check_conversation_access(self.scope["user"], self.conversation_id):
+            await self.close(code=CLOSE_NOT_ALLOWED)
+            return
         # Send message to WebSocket, unless the sender is blocked either way with this user.
         if await self.sender_is_blocked(event["payload"].get("userId")):
             return
@@ -484,12 +523,11 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def handle_typing(self, data):
         is_typing = bool(data.get("isTyping", True))
         user = self.scope["user"]
-        redis = await get_redis_client()
         key = f"typing:chat:{self.conversation_id}:{user.id}"
         if is_typing:
-            await redis.setex(key, TYPING_TTL_SECONDS, "1")
+            await _best_effort(lambda redis: redis.setex(key, TYPING_TTL_SECONDS, "1"))
         else:
-            await redis.delete(key)
+            await _best_effort(lambda redis: redis.delete(key))
 
         await self.channel_layer.group_send(
             self.room_group_name,
@@ -505,14 +543,15 @@ class ChatConsumer(AsyncWebsocketConsumer):
         )
 
     async def handle_read_receipt(self, data):
-        message_id = data.get("messageId")
-        if not message_id:
+        message_id = _positive_int(data.get("messageId"))
+        if message_id is None:
             return
 
         user = self.scope["user"]
-        redis = await get_redis_client()
         key = f"read:chat:{self.conversation_id}:{user.id}"
-        await redis.setex(key, READ_RECEIPT_TTL_SECONDS, str(message_id))
+        await _best_effort(
+            lambda redis: redis.setex(key, READ_RECEIPT_TTL_SECONDS, str(message_id))
+        )
 
         await self.channel_layer.group_send(
             self.room_group_name,
@@ -522,7 +561,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     "type": "chat.read",
                     "conversationId": int(self.conversation_id),
                     "userId": user.id,
-                    "messageId": int(message_id),
+                    "messageId": message_id,
                 },
             },
         )

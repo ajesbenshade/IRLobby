@@ -33,6 +33,7 @@ interface ConversationItem {
   id: number;
   match: string;
   matchId: number;
+  activityTitle?: string | null;
   messages: ConversationMessage[];
 }
 
@@ -109,7 +110,7 @@ export default function NotificationsPage() {
           {
             id: `message-${conversation.id}-${lastMessage.id}`,
             type: 'message',
-            title: `New message in ${conversation.match}`,
+            title: `New message in ${conversation.activityTitle?.trim() || 'a chat'}`,
             body: `${sender}: ${lastMessage.message}`,
             createdAt: lastMessage.createdAt,
             href: `/app/gatherings/${conversation.matchId}/chat`,
@@ -131,7 +132,7 @@ export default function NotificationsPage() {
   const matchNotifications = notifications.filter((item) => item.type === 'match');
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 px-4 py-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
         <p className="text-sm text-muted-foreground">
@@ -150,7 +151,9 @@ export default function NotificationsPage() {
           <CardContent className="space-y-2">
             <div className="flex items-center gap-2">
               <p className="font-medium">{latest.title}</p>
-              <Badge variant="secondary">{latest.type === 'message' ? 'Message' : 'Gathering'}</Badge>
+              <Badge variant="secondary">
+                {latest.type === 'message' ? 'Message' : 'Gathering'}
+              </Badge>
             </div>
             <p className="text-sm text-muted-foreground">{latest.body}</p>
             <div className="flex items-center justify-between gap-2">
@@ -208,7 +211,8 @@ export default function NotificationsPage() {
             <Bell className="h-8 w-8 text-muted-foreground" />
             <p className="text-sm font-medium">No notifications yet</p>
             <p className="max-w-sm text-xs text-muted-foreground">
-              When a gathering is confirmed or a chat gets a new message, the update will appear here.
+              When a gathering is confirmed or a chat gets a new message, the update will appear
+              here.
             </p>
           </CardContent>
         </Card>

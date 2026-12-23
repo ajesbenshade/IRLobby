@@ -740,6 +740,7 @@ def activity_chat(request, pk):
             )
 
             from chat.models import Conversation, Message
+            from chat.realtime import broadcast_message
 
             conversation, created = Conversation.objects.get_or_create(match=match)
 
@@ -747,6 +748,7 @@ def activity_chat(request, pk):
             message = Message.objects.create(
                 conversation=conversation, sender=user, text=message_text
             )
+            broadcast_message(message)
 
             from chat.serializers import MessageSerializer
 

@@ -14,7 +14,8 @@ import {
   accountBirthDateError,
   isVotingGateError,
 } from '../lib/accountAge';
-import { apiRequest, extractApiErrorMessage } from '../lib/queryClient';
+import { errorMessage } from '../lib/apiErrors';
+import { apiRequest } from '../lib/queryClient';
 
 interface AuthFormProps {
   onAuthenticated: (token: string, userId: string) => void;
@@ -318,7 +319,7 @@ const AuthForm = ({
       }
       toast({
         title: 'Apple sign-in failed',
-        description: error instanceof Error ? error.message : 'Please try again.',
+        description: errorMessage(error, 'Please try again.'),
         variant: 'destructive',
       });
     } finally {
@@ -367,14 +368,7 @@ const AuthForm = ({
 
       // if we detect a 503 we show a friendlier message rather than the raw
       // status text that axios or fetch might produce.
-      let description = 'Login failed';
-      if (error instanceof Error) {
-        if (error.message.includes('503')) {
-          description = 'Unable to reach API right now. Please try again.';
-        } else {
-          description = error.message;
-        }
-      }
+      const description = errorMessage(error, 'Login failed');
 
       toast({
         title: 'Error',
@@ -411,7 +405,7 @@ const AuthForm = ({
       const data = (await response.json()) as AuthResponsePayload;
 
       if (!response.ok) {
-        throw new Error(extractApiErrorMessage(data, 'Registration failed'));
+        throw new Error('Registration failed');
       }
 
       const { accessToken, refreshToken } = resolveAuthTokens(data);
@@ -437,14 +431,7 @@ const AuthForm = ({
     } catch (error) {
       console.error('Registration error:', error);
 
-      let description = 'Registration failed';
-      if (error instanceof Error) {
-        if (error.message.includes('503')) {
-          description = 'Unable to reach API right now. Please try again.';
-        } else {
-          description = error.message;
-        }
-      }
+      const description = errorMessage(error, 'Registration failed');
 
       toast({
         title: 'Error',
@@ -480,7 +467,7 @@ const AuthForm = ({
       }
       toast({
         title: 'Google sign-in failed',
-        description: error instanceof Error ? error.message : 'Please try again.',
+        description: errorMessage(error, 'Please try again.'),
         variant: 'destructive',
       });
     } finally {
@@ -510,7 +497,7 @@ const AuthForm = ({
     } catch (error) {
       toast({
         title: 'Sign-in failed',
-        description: error instanceof Error ? error.message : 'Please try again.',
+        description: errorMessage(error, 'Please try again.'),
         variant: 'destructive',
       });
     } finally {

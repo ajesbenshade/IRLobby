@@ -1,7 +1,6 @@
 // Service Worker for The Foyer PWA
-const CACHE_NAME = 'foyer-v4';
-const STATIC_CACHE = 'foyer-static-v4';
-const API_CACHE = 'foyer-api-v4';
+const CACHE_NAME = 'foyer-v5';
+const STATIC_CACHE = 'foyer-static-v5';
 
 // Files to cache immediately
 const STATIC_FILES = [
@@ -52,14 +51,14 @@ self.addEventListener('message', (event) => {
   }
 });
 
-// Activate event - clean up old caches
+// Activate event - drop every older cache, including stored API responses
 self.addEventListener('activate', (event) => {
   console.log('Service Worker activating...');
   event.waitUntil(
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((cacheName) => {
-          if (cacheName !== STATIC_CACHE && cacheName !== API_CACHE) {
+          if (cacheName !== STATIC_CACHE) {
             console.log('Deleting old cache:', cacheName);
             return caches.delete(cacheName);
           }
@@ -70,7 +69,8 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Fetch event - serve from cache when offline
+// Fetch event - serve the app shell and static files from cache when offline.
+// API responses are never stored: they are per-member and go stale immediately.
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
@@ -80,8 +80,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // API calls always go to the network. A failure is reported as 503, not a cached copy.
+  if (url.pathname.startsWith('/api/')) {
+    event.respondWith(
+      fetch(request).catch(() =>
+        jsonServiceUnavailable('Unable to reach API right now. Please try again.'),
+      ),
+    );
+    return;
+  }
+
   // Skip caching for external domains (only cache our own domain)
-  if (url.origin !== self.location.origin && !url.pathname.startsWith('/api/')) {
+  if (url.origin !== self.location.origin) {
     return;
   }
 
@@ -107,42 +117,6 @@ self.addEventListener('fetch', (event) => {
             (cachedIndex) => cachedIndex || textServiceUnavailable('Offline and no cached app shell available.'),
           ),
         ),
-    );
-    return;
-  }
-
-  // Handle API requests
-  if (url.pathname.startsWith('/api/')) {
-    event.respondWith(
-      caches.open(API_CACHE).then((cache) => {
-        return fetch(request)
-          .then((response) => {
-            // Only cache successful GET requests
-            if (request.method === 'GET' && response.status === 200) {
-              try {
-                cache.put(request, response.clone());
-              } catch (error) {
-                console.warn('Failed to cache API response:', error);
-              }
-            }
-            return response;
-          })
-          .catch((error) => {
-            console.log('API request failed, trying cache:', error);
-
-            if (request.method === 'GET') {
-              return cache.match(request).then((cachedResponse) => {
-                if (cachedResponse) {
-                  return cachedResponse;
-                }
-
-                return jsonServiceUnavailable('Unable to reach API right now. Please try again.');
-              });
-            }
-
-            return jsonServiceUnavailable('Unable to reach API right now. Please try again.');
-          });
-      })
     );
     return;
   }
@@ -178,29 +152,3 @@ self.addEventListener('fetch', (event) => {
       })
   );
 });
-
-// Background sync for offline actions
-self.addEventListener('sync', (event) => {
-  if (event.tag === 'background-sync') {
-    event.waitUntil(doBackgroundSync());
-  }
-});
-
-async function doBackgroundSync() {
-  console.log('Running background sync...');
-  try {
-    const cache = await caches.open(API_CACHE);
-    const keys = await cache.keys();
-
-    for (const request of keys) {
-      try {
-        await fetch(request);
-        await cache.delete(request);
-      } catch (error) {
-        console.log('Background sync failed for request:', error);
-      }
-    }
-  } catch (error) {
-    console.error('Background sync error:', error);
-  }
-}

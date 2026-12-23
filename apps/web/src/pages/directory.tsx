@@ -1,4 +1,5 @@
 import { DiscoverSheet } from '@/components/DiscoverSheet';
+import { SafeImage } from '@/components/SafeImage';
 import { useAuth } from '@/hooks/useAuth';
 import {
   fetchDirectory,
@@ -194,7 +195,7 @@ export default function DirectoryPage() {
       {!loading && !failed
         ? sections.map((section) => (
             <section key={section.letter} className="mt-3">
-              <h2 className="sticky top-16 z-10 bg-[#f6f1ee] py-1 text-xs font-bold text-[#6e6a68]">
+              <h2 className="sticky top-[calc(4rem+env(safe-area-inset-top))] z-10 bg-[#f6f1ee] py-1 text-xs font-bold text-[#6e6a68]">
                 {section.letter}
               </h2>
               <div className="overflow-hidden rounded-2xl bg-white">
@@ -259,13 +260,17 @@ export default function DirectoryPage() {
 }
 
 function Avatar({ url, label }: { url?: string | null; label: string }) {
-  if (url) {
-    return <img src={url} alt="" className="h-10 w-10 rounded-full object-cover" />;
-  }
   return (
-    <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f9e8ee] text-xs font-semibold text-[#a2033f]">
-      {label}
-    </span>
+    <SafeImage
+      src={url}
+      alt=""
+      className="h-10 w-10 shrink-0 rounded-full object-cover"
+      fallback={
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#f9e8ee] text-xs font-semibold text-[#a2033f]">
+          {label}
+        </span>
+      }
+    />
   );
 }
 
@@ -285,7 +290,14 @@ function MemberPane({ userId, onClose }: { userId: number | string | null; onClo
   });
   const [note, setNote] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
   const profile = card.data;
+
+  const run = (work: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    void work().finally(() => setBusy(false));
+  };
   const birthday =
     profile &&
     profile.birthdayMonth != null &&
@@ -329,14 +341,20 @@ function MemberPane({ userId, onClose }: { userId: number | string | null; onClo
           {profile.friendship === 'none' ? (
             <button
               type="button"
-              className="h-[54px] w-full rounded-full bg-[#a2033f] font-semibold text-white"
+              className="h-[54px] w-full rounded-full bg-[#a2033f] font-semibold text-white disabled:opacity-60"
+              disabled={busy}
               onClick={() => {
-                void sendFriendRequest(profile.id)
-                  .then(() => setNote('Request sent'))
-                  .catch(() => setNote("Your request couldn't be sent. Please try again."));
+                run(async () => {
+                  try {
+                    await sendFriendRequest(profile.id);
+                    setNote('Request sent');
+                  } catch {
+                    setNote("Your request couldn't be sent. Please try again.");
+                  }
+                });
               }}
             >
-              Add friend
+              {busy ? 'Sending…' : 'Add friend'}
             </button>
           ) : null}
           {profile.friendship === 'friends' ? (
@@ -345,13 +363,16 @@ function MemberPane({ userId, onClose }: { userId: number | string | null; onClo
               onSubmit={(event) => {
                 event.preventDefault();
                 const text = message.trim();
-                if (!text) return;
-                void sendDirectMessage(profile.id, text)
-                  .then(() => {
+                if (!text || busy) return;
+                run(async () => {
+                  try {
+                    await sendDirectMessage(profile.id, text);
                     setMessage('');
                     setNote('Sent');
-                  })
-                  .catch(() => setNote("Couldn't send that message. Try again."));
+                  } catch {
+                    setNote("Couldn't send that message. Try again.");
+                  }
+                });
               }}
             >
               <label className="block text-sm font-semibold">
@@ -364,9 +385,10 @@ function MemberPane({ userId, onClose }: { userId: number | string | null; onClo
               </label>
               <button
                 type="submit"
-                className="h-11 w-full rounded-full bg-[#a2033f] font-semibold text-white"
+                className="h-11 w-full rounded-full bg-[#a2033f] font-semibold text-white disabled:opacity-60"
+                disabled={busy}
               >
-                Send
+                {busy ? 'Sending…' : 'Send'}
               </button>
             </form>
           ) : null}
@@ -374,22 +396,34 @@ function MemberPane({ userId, onClose }: { userId: number | string | null; onClo
             <div className="flex gap-4">
               <button
                 type="button"
-                className="min-h-11 font-semibold text-[#222222]"
+                className="min-h-11 font-semibold text-[#222222] disabled:opacity-60"
+                disabled={busy}
                 onClick={() => {
-                  void reportMember(profile.id)
-                    .then(() => setNote('Report sent'))
-                    .catch(() => setNote("Couldn't send that report. Try again."));
+                  run(async () => {
+                    try {
+                      await reportMember(profile.id);
+                      setNote('Report sent');
+                    } catch {
+                      setNote("Couldn't send that report. Try again.");
+                    }
+                  });
                 }}
               >
                 Report
               </button>
               <button
                 type="button"
-                className="min-h-11 font-semibold text-[#222222]"
+                className="min-h-11 font-semibold text-[#222222] disabled:opacity-60"
+                disabled={busy}
                 onClick={() => {
-                  void blockMember(profile.id)
-                    .then(() => onClose())
-                    .catch(() => setNote("Couldn't block this person. Try again."));
+                  run(async () => {
+                    try {
+                      await blockMember(profile.id);
+                      onClose();
+                    } catch {
+                      setNote("Couldn't block this person. Try again.");
+                    }
+                  });
                 }}
               >
                 Block
@@ -437,6 +471,7 @@ function ChildPane({
   });
   const [wishing, setWishing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [sendingWish, setSendingWish] = useState(false);
   const friends = card.data?.friendship === 'friends';
   const parentHidden = card.isSuccess && card.data == null;
   const long = child ? birthdayLong(child.birthMonth, child.birthDay) : '';
@@ -473,8 +508,11 @@ function ChildPane({
                   <button
                     key={preset}
                     type="button"
-                    className="min-h-11 w-full rounded-full border border-[#a2033f] px-4 font-semibold text-[#a2033f]"
+                    className="min-h-11 w-full rounded-full border border-[#a2033f] px-4 font-semibold text-[#a2033f] disabled:opacity-60"
+                    disabled={sendingWish}
                     onClick={() => {
+                      if (sendingWish) return;
+                      setSendingWish(true);
                       void sendChildBirthdayWish({
                         parentUserId: parent.id,
                         childId: child.id,
@@ -485,7 +523,8 @@ function ChildPane({
                           setNote(DIRECTORY_COPY.wishSent);
                           setWishing(false);
                         })
-                        .catch(() => setNote(DIRECTORY_COPY.wishFailed));
+                        .catch(() => setNote(DIRECTORY_COPY.wishFailed))
+                        .finally(() => setSendingWish(false));
                     }}
                   >
                     {preset}

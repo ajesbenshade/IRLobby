@@ -21,6 +21,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from users.social import full_name, is_blocked_either_way, short_name
+from utils.search import clean_search_text
 
 from .access import is_activity_host, is_church_admin, user_has_going_rsvp
 from .approval import (
@@ -122,7 +123,7 @@ def church_payload(church) -> dict:
 @permission_classes([IsAuthenticated])
 def church_list_create(request):
     if request.method == "GET":
-        query = (request.query_params.get("q") or "").strip()
+        query = clean_search_text(request.query_params.get("q"))
         churches = Church.objects.all()
         if query:
             churches = churches.filter(name__icontains=query)
@@ -761,12 +762,15 @@ def _notify_cancelled_attendees(activity_id, actor_id, reason):
 def _post_cancel_chat_message(activity, sender, reason):
     """System-style note in every existing gathering chat for this activity."""
     from chat.models import Conversation, Message
+    from chat.realtime import broadcast_message
 
     text = f"{activity.title} was cancelled by the host."
     if reason:
         text = f"{text} Reason: {reason}"
     for conversation in Conversation.objects.filter(match__activity=activity):
-        Message.objects.create(conversation=conversation, sender=sender, text=text)
+        broadcast_message(
+            Message.objects.create(conversation=conversation, sender=sender, text=text)
+        )
 
 
 @api_view(["POST"])

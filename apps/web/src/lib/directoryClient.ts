@@ -48,30 +48,31 @@ const getJson = async (path: string) => readJson(await apiRequest('GET', path));
 
 /** Same contract as the native client. See `@shared/directory`. */
 export async function fetchDirectory(query = ''): Promise<DirectoryLoad> {
-  try {
-    const pages: DirectoryMember[][] = [];
-    let path: string | null = directoryQuery({ q: query });
-    let count: number | null = null;
-    let fetched = 0;
-    while (path && fetched < DIRECTORY_PAGE_CAP) {
+  const pages: DirectoryMember[][] = [];
+  let path: string | null = directoryQuery({ q: query });
+  let count: number | null = null;
+  let fetched = 0;
+  while (path && fetched < DIRECTORY_PAGE_CAP) {
+    try {
       const page = normalizeDirectoryPage(await getJson(path));
       pages.push(page.results);
       count = page.count ?? count;
       path = page.nextPath;
       fetched += 1;
+    } catch (error) {
+      // A missing first page is an older server. A later page that 404s is a load failure.
+      if (fetched === 0 && isMissingDirectoryStatus(statusOf(error))) {
+        return { results: [], count: null, unavailable: true, truncated: false };
+      }
+      throw error;
     }
-    return {
-      results: mergeDirectoryMembers(pages),
-      count,
-      unavailable: false,
-      truncated: Boolean(path),
-    };
-  } catch (error) {
-    if (isMissingDirectoryStatus(statusOf(error))) {
-      return { results: [], count: null, unavailable: true, truncated: false };
-    }
-    throw error;
   }
+  return {
+    results: mergeDirectoryMembers(pages),
+    count,
+    unavailable: false,
+    truncated: Boolean(path),
+  };
 }
 
 export async function fetchMemberCard(userId: number | string): Promise<MemberCard | null> {

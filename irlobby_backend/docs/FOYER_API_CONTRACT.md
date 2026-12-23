@@ -504,7 +504,7 @@ Paginated list of members of the signed-in viewer's home church (`viewer.church_
 - Age uses `America/New_York` and the same calendar math as `age_on`. Under-18 accounts are never rows. An account with no birth date is listed (the rest of the app treats that as an adult). Feb 29 birthdays stay 17 through Feb 28 of a non-leap year and turn 18 on March 1.
 - People blocked in either direction are left out (`BlockedUser`, the same helper as friends and prayers).
 - Sorted A–Z by first name, then last name, then id. Name sorting is case-insensitive.
-- `q` is optional. Blank means no search. Otherwise it is a case-insensitive substring match on the adult's first name or last name, so one letter matches a last initial when that letter appears in the last name. Child names are not searched.
+- `q` is optional. Blank means no search. Otherwise it is a case-insensitive substring match on the adult's first name or last name, so one letter matches a last initial when that letter appears in the last name. With more than one word, every word must match, and a single letter matches the start of a name, so `Maria S.` and `maria smith` both find Maria Smith. Child names are not searched.
 - Each adult row is only `id`, `first_name`, `last_initial`, `avatar_url`, and `household_children`. `last_initial` is one capital letter from the last name, or `""` when there is no last name. `avatar_url` is `""` when unset. No email, phone, city, mailing address, bio, sex, or birth date.
 - Opening an adult uses the existing `GET /api/users/<id>/profile/` card and its visibility checks. There is no separate directory detail URL, and no profile URL for a child.
 
@@ -578,6 +578,9 @@ Who may message: accepted friends. If the recipient has `dm_from_shared_events` 
 - Sending (POST messages in a 1:1 chat, starting a chat) is rate-limited to 120/hour (`DIRECT_MESSAGE_THROTTLE_RATE`). Non-members, blocked, or left → empty list on GET / 400 on POST (existing behavior); direct-endpoint actions → 404.
 - `/api/messages/conversations/` still lists gathering chats only.
 - Message `user` objects (REST and websocket) are `{ "id", "firstName" }`; email is no longer returned.
+- Every saved message is delivered to open `ws/chat/<id>/` sockets as `chat.message`, including messages sent over REST (gathering, 1:1, and prayer chats, and the cancellation note). Delivery is best effort: a client should refetch over REST after it reconnects.
+- `ws/chat/<id>/` answers `{ "type": "ping" }` with `{ "type": "pong" }`, so a client can detect a dead connection. It closes with code `4403` when the viewer loses access while connected; do not reconnect after that code.
+- `GET /api/messages/conversations/` is ordered by latest message and each row has `activityTitle` (the gathering's name).
 
 ## Cancel RSVP and clearing a pass
 
@@ -1062,7 +1065,9 @@ Who may use it:
   vote on a circle ballot unless they are also in that circle (or the ballot is whole-church
   and their `church_id` matches).
 - Not in the circle, in another church, or not a voting member: the list is empty and
-  detail, vote, and close are 404. They never see the ballot.
+  detail, vote, and close are 404. They never see the ballot. This follows the caller's
+  current `church_id`: a circle membership, admin role, or authorship left over from a
+  previous church does not count.
 
 A ballot is open when `closed_at` is null and `closes_at` is still in the future. Otherwise
 it is closed. `closed_at` is set only when someone closes it early. Reaching `closes_at`

@@ -1,4 +1,4 @@
-from django.db.models import Q
+from django.db.models import F, Max, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers
 from rest_framework.permissions import IsAuthenticated
@@ -9,6 +9,7 @@ from users.social import blocked_user_ids
 
 from .access import can_read_conversation, can_send_in_conversation
 from .models import Conversation, Message
+from .realtime import broadcast_message
 from .serializers import ConversationSerializer, MessageSerializer
 from .throttles import DirectMessageThrottle
 
@@ -42,7 +43,12 @@ class ConversationListView(generics.ListAPIView):
             for conversation in conversations
             if _user_can_use_conversation(user, conversation)
         ]
-        return Conversation.objects.filter(id__in=allowed_ids)
+        # Ordered, so pages are stable. The chat someone just wrote in comes first.
+        return (
+            Conversation.objects.filter(id__in=allowed_ids)
+            .annotate(last_message_id=Max("messages__id"))
+            .order_by(F("last_message_id").desc(nulls_last=True), "-id")
+        )
 
 
 class MessageListView(generics.ListCreateAPIView):
@@ -60,7 +66,7 @@ class MessageListView(generics.ListCreateAPIView):
         if not _user_can_use_conversation(self.request.user, conversation):
             return Message.objects.none()
 
-        messages = Message.objects.filter(conversation=conversation).order_by("created_at")
+        messages = Message.objects.filter(conversation=conversation).order_by("created_at", "id")
         # Messages from people blocked either way are hidden from this viewer.
         hidden = blocked_user_ids(self.request.user)
         if hidden:
@@ -80,4 +86,5 @@ class MessageListView(generics.ListCreateAPIView):
             )
 
         message = serializer.save(conversation=conversation, sender=self.request.user)
+        broadcast_message(message)
         send_new_message_notification(message)

@@ -762,12 +762,15 @@ def _notify_cancelled_attendees(activity_id, actor_id, reason):
 def _post_cancel_chat_message(activity, sender, reason):
     """System-style note in every existing gathering chat for this activity."""
     from chat.models import Conversation, Message
+    from chat.realtime import broadcast_message
 
     text = f"{activity.title} was cancelled by the host."
     if reason:
         text = f"{text} Reason: {reason}"
     for conversation in Conversation.objects.filter(match__activity=activity):
-        Message.objects.create(conversation=conversation, sender=sender, text=text)
+        broadcast_message(
+            Message.objects.create(conversation=conversation, sender=sender, text=text)
+        )
 
 
 @api_view(["POST"])

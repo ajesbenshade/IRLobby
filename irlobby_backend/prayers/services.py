@@ -7,6 +7,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from chat.models import Conversation, Message
+from chat.realtime import broadcast_message
 from chat.serializers import MessageSerializer
 from users.push_notifications import send_new_message_notification
 from users.social import blocked_user_ids
@@ -103,6 +104,7 @@ def post_message(user, prayer, raw):
     text = _clean_message(raw)
     conversation = ensure_conversation(prayer)
     message = Message.objects.create(conversation=conversation, sender=user, text=text)
+    broadcast_message(message)
     send_new_message_notification(message)
     return message
 

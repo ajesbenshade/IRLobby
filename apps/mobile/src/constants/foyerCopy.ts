@@ -751,7 +751,7 @@ export const CHURCH_STEP_COPY = {
   searchPlaceholder: 'Search churches',
   notListed: "My church isn't listed",
   notListedBody:
-    "The Foyer is being tested with a few Mennonite churches right now. Email support@irlobby.com and we'll look at adding yours.",
+    "The Foyer is being tested with a few churches right now. Email support@irlobby.com and we'll look at adding yours.",
   ok: 'OK',
   continue: 'Continue',
   skip: 'Skip for now',
